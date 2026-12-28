@@ -1,6 +1,8 @@
 import {
+  CONSOLE_ERROR_GRACE_MS,
   dashboardLink,
   finishRecording,
+  needsConsoleErrorGrace,
   networkFailureFrom,
   recordConsoleError,
   recordNetworkFailure,
@@ -51,7 +53,15 @@ async function start(tabId: number, tabUrl: string): Promise<StartReply> {
   return { ok: true };
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 async function bugHappened(backendUrl: string): Promise<BugReply> {
+  // Console errors are forwarded to this worker the moment they fire. As a fallback, if none has arrived yet,
+  // give an in-flight one a short grace period. This wait is outside the queue so incoming updates still apply.
+  const graceEnd = Date.now() + CONSOLE_ERROR_GRACE_MS;
+  for (let s = await getState(); s && needsConsoleErrorGrace(s) && Date.now() < graceEnd; s = await getState()) {
+    await sleep(50);
+  }
   return enqueue(async (): Promise<BugReply> => {
     const state = await getState();
     if (!state?.recording) return { ok: false, error: "Not recording" };

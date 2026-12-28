@@ -93,5 +93,12 @@ export function finishRecording(
   return { session, snapshots: state.snapshots };
 }
 
+/** How long "Bug happened" waits for a console error that has not reached the background worker yet. */
+export const CONSOLE_ERROR_GRACE_MS = 500;
+
+/** A bug session with zero console errors is suspicious; its error may still be in flight from the page. */
+export const needsConsoleErrorGrace = (state: RecordingState): boolean =>
+  state.recording && state.consoleErrors.length === 0;
+
 export const dashboardLink = (backendUrl: string, sessionId: string): string =>
   `${backendUrl.replace(/\/+$/, "")}/#/sessions/${sessionId}`;

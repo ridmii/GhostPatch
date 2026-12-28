@@ -38,3 +38,14 @@
 - **Backend:** Fastify and better-sqlite3 (`server/src`) with `POST /sessions`, `GET /sessions`, `GET /sessions/:id`, `GET /sessions/:id/snapshots/:i` and `POST /sessions/:id/replay`. Uploads are validated and rejected with 400 and details. A duplicate id returns 409. Replays are serialised because the demo app has one global state. A failed replay is stored as a run with `status: error` and surfaced as 502, not hidden.
 - **Dashboard link** is `{backend}/#/sessions/{id}`. The dashboard (Phase 7) will be served by the server at `/`. The API keeps the plain `/sessions` paths. Until Phase 7 the link goes nowhere useful.
 - **Verification split:** `demo-phase-3` needs no Chrome. `e2e:extension` loads the built extension unpacked in Playwright's Chromium (not Chrome stable, not a human). The human walkthrough in Chrome stable is listed in `extension/MANUAL.md` and has not been done.
+
+## Phase 3 follow-up: console.error race
+
+- **Mitigation:** the content script forwards every console error to the background service worker the moment the page-context hook relays it (`chrome.runtime.sendMessage({type: 'console-error', text})`). The worker appends it to the per-session array in `chrome.storage.session`. This was already how it worked, so no error depends on the page staying alive. `Bug happened` reads the accumulated list from the worker, not from the page.
+- **Fallback (new):** if the worker has recorded zero console errors when `Bug happened` is clicked, it waits up to 500ms (`CONSOLE_ERROR_GRACE_MS`, polling every 50ms) for one to arrive. The wait is outside the update queue, so an in-flight message can still be applied. The decision lives in the pure `needsConsoleErrorGrace` and is unit-tested. A session that genuinely has no console error still uploads after 500ms, with only `urlEquals` in its signature.
+- **Status:** automated-verified in Chromium. Manual Chrome-stable walkthrough pending (see `extension/MANUAL.md`).
+
+## Phase 4
+
+- The minimizer treats `error` as reject-removal, not as a valid reproduction. See Phase 4 acceptance case 5.
+- The minimizer never removes steps after `failureMarkerStep`. The failure anchor is the checkpoint, not the end of the session.

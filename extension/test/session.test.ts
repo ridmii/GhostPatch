@@ -6,6 +6,7 @@ import {
   dashboardLink,
   deriveFailureSignature,
   finishRecording,
+  needsConsoleErrorGrace,
   networkFailureFrom,
   recordConsoleError,
   recordNetworkFailure,
@@ -83,6 +84,13 @@ test("finishRecording returns a lean session plus one snapshot per step", () => 
   assert.equal(snapshots.length, session.steps.length);
   assert.ok(session.steps.every((st) => !("domSnapshotId" in st)));
   assert.ok(snapshots[session.failureMarkerStep].includes('data-testid="checkout"'));
+});
+
+test("needsConsoleErrorGrace is true only while recording with no console error yet", () => {
+  let s = startRecording({ tabId: 1, tabUrl: "http://localhost:3100/" });
+  assert.equal(needsConsoleErrorGrace(s), true);
+  assert.equal(needsConsoleErrorGrace(recordConsoleError(s, "TypeError: x")), false);
+  assert.equal(needsConsoleErrorGrace({ ...s, recording: false }), false);
 });
 
 test("dashboardLink", () => {
