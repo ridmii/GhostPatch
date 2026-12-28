@@ -103,21 +103,52 @@ export class Store {
     return row && { ...(JSON.parse(row.session_json) as Session), status: row.status };
   }
 
-  listSessions(): { id: string; createdAt: string; appUrl: string; status: string; steps: number }[] {
-    const rows = this.db.prepare("SELECT id, created_at, app_url, status, session_json FROM sessions ORDER BY created_at DESC").all() as {
+  listSessions(): {
+    id: string;
+    createdAt: string;
+    appUrl: string;
+    status: string;
+    steps: number;
+    minimalSteps?: number;
+    trialsExecuted?: number;
+    minimizationDurationMs?: number;
+    patchStatus?: string;
+    model?: string;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.id, s.created_at, s.app_url, s.status, s.session_json, s.minimization_json,
+                (SELECT p.model FROM patches p WHERE p.session_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS patch_model,
+                (SELECT p.verification_json FROM patches p WHERE p.session_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS patch_verification
+         FROM sessions s
+         ORDER BY s.created_at DESC`,
+      )
+      .all() as {
       id: string;
       created_at: string;
       app_url: string;
       status: string;
       session_json: string;
+      minimization_json: string | null;
+      patch_model: string | null;
+      patch_verification: string | null;
     }[];
-    return rows.map((r) => ({
-      id: r.id,
-      createdAt: r.created_at,
-      appUrl: r.app_url,
-      status: r.status,
-      steps: (JSON.parse(r.session_json) as Session).steps.length,
-    }));
+    return rows.map((r) => {
+      const min = r.minimization_json ? (JSON.parse(r.minimization_json) as { minimalStepCount?: number; trialsExecuted?: number; durationMs?: number }) : undefined;
+      const ver = r.patch_verification ? (JSON.parse(r.patch_verification) as { status?: string }) : undefined;
+      return {
+        id: r.id,
+        createdAt: r.created_at,
+        appUrl: r.app_url,
+        status: r.status,
+        steps: (JSON.parse(r.session_json) as Session).steps.length,
+        minimalSteps: min?.minimalStepCount,
+        trialsExecuted: min?.trialsExecuted,
+        minimizationDurationMs: min?.durationMs,
+        patchStatus: ver?.status,
+        model: r.patch_model ?? undefined,
+      };
+    });
   }
 
   getSnapshot(sessionId: string, stepIndex: number): string | undefined {
