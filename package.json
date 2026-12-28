@@ -23,7 +23,10 @@
     "demo-phase-5": "tsx scripts/demo-phase-5.ts",
     "demo-phase-6": "tsx scripts/demo-phase-6.ts",
     "build:web": "npm run build -w web",
-    "demo-phase-7": "tsx scripts/demo-phase-7.ts"
+    "demo-phase-7": "tsx scripts/demo-phase-7.ts",
+    "demo": "tsx scripts/demo.ts",
+    "demo:stop": "tsx scripts/demo-stop.ts",
+    "demo-phase-8": "tsx scripts/demo-phase-8.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

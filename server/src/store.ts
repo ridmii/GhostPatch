@@ -96,6 +96,16 @@ export class Store {
     })();
   }
 
+  /** Delete an existing session and its dependent rows (used by idempotent POST /demo/seed). */
+  deleteSession(id: string): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM snapshots WHERE session_id = ?").run(id);
+      this.db.prepare("DELETE FROM runs WHERE session_id = ?").run(id);
+      this.db.prepare("DELETE FROM patches WHERE session_id = ?").run(id);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    })();
+  }
+
   getSession(id: string): (Session & { status: string }) | undefined {
     const row = this.db.prepare("SELECT status, session_json FROM sessions WHERE id = ?").get(id) as
       | { status: string; session_json: string }
