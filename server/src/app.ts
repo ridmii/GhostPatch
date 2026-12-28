@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
+import { formatTrialLog, minimizeSession } from "./minimizer/minimizer.js";
 import { formatLog, runSession } from "./runner/runner.js";
 import { Store, type Run } from "./store.js";
 import { asSession, validateUpload } from "./validate.js";
@@ -25,7 +26,8 @@ export function buildServer(store: Store) {
   app.get<{ Params: { id: string } }>("/sessions/:id", async (req, reply) => {
     const session = store.getSession(req.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
-    return { session, runs: store.listRuns(session.id) };
+    const minimization = store.getMinimization(session.id);
+    return { session, runs: store.listRuns(session.id), ...(minimization ? { minimization } : {}) };
   });
 
   app.get<{ Params: { id: string; index: string } }>("/sessions/:id/snapshots/:index", async (req, reply) => {
@@ -63,6 +65,74 @@ export function buildServer(store: Store) {
     store.saveRun(run);
     return reply.code(run.status === "error" && run.stepsExecuted === 0 ? 502 : 200).send(run);
   });
+
+  app.post<{ Params: { id: string }; Body: { baseUrl?: string; maxTrials?: number; maxDurationMs?: number } | undefined }>(
+    "/sessions/:id/minimize",
+    async (req, reply) => {
+      const session = store.getSession(req.params.id);
+      if (!session) return reply.code(404).send({ error: "Session not found" });
+      const baseUrl = req.body?.baseUrl ?? process.env.DEMO_APP_URL ?? session.appUrl;
+
+      const job = replayLock.then(async () => {
+        store.updateSessionStatus(session.id, "shrinking");
+        return minimizeSession(session, {
+          baseUrl,
+          maxTrials: req.body?.maxTrials,
+          maxDurationMs: req.body?.maxDurationMs,
+        });
+      });
+      replayLock = job.catch(() => undefined);
+
+      try {
+        const result = await job;
+        const run: Run = {
+          id: randomUUID(),
+          sessionId: session.id,
+          kind: "minimized",
+          status: result.lastReplay.status,
+          stepsExecuted: result.lastReplay.stepsExecuted,
+          failureDetected: result.failureDetected,
+          durationMs: result.durationMs,
+          log: [...formatTrialLog(result.trials), "--- final replay ---", ...formatLog(result.lastReplay)],
+          failureReason: result.lastReplay.failureReason,
+          errorMessage: result.budgetReason ?? result.lastReplay.errorMessage,
+          createdAt: new Date().toISOString(),
+        };
+        store.saveRun(run);
+        if (result.failureDetected) {
+          store.saveMinimization(session.id, result.minimalSession, {
+            originalStepCount: result.originalStepCount,
+            minimalStepCount: result.minimalStepCount,
+            keptIndices: result.keptIndices,
+            trialsExecuted: result.trialsExecuted,
+            budgetExceeded: result.budgetExceeded,
+            budgetReason: result.budgetReason,
+            durationMs: result.durationMs,
+            trials: result.trials,
+          });
+        } else {
+          store.updateSessionStatus(session.id, "recorded");
+        }
+        return reply.code(200).send(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        store.updateSessionStatus(session.id, "recorded");
+        store.saveRun({
+          id: randomUUID(),
+          sessionId: session.id,
+          kind: "minimized",
+          status: "error",
+          stepsExecuted: 0,
+          failureDetected: false,
+          durationMs: 0,
+          log: [message],
+          errorMessage: message,
+          createdAt: new Date().toISOString(),
+        });
+        return reply.code(502).send({ error: message });
+      }
+    },
+  );
 
   return app;
 }

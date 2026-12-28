@@ -49,3 +49,6 @@
 
 - The minimizer treats `error` as reject-removal, not as a valid reproduction. See Phase 4 acceptance case 5.
 - The minimizer never removes steps after `failureMarkerStep`. The failure anchor is the checkpoint, not the end of the session.
+- **Event-based failure detection in runner:** `page.on('console')`, `page.on('pageerror')`, and `page.on('framenavigated')` evaluate the signature continuously and resolve immediately when all conditions match, cutting positive trials to ~0.6–0.9s. Public runner keeps `signalWaitMs = 3000` and `stepTimeoutMs = 2000`; internal minimizer trials pass `signalWaitMs = 1500` and `stepTimeoutMs = 1000` and reuse one Chromium `Browser` with a fresh `BrowserContext` per trial.
+- **ddmin single-element sweep:** at single-element granularity (`n >= candidates.length`), ddmin sweeps right-to-left (preferring later removals) without restarting from the tail after every single removal, then runs a confirmation pass to guarantee 1-minimality. Previously restarting from the tail re-tested the same non-removable suffix on every shrink and exhausted the 40-trial cap.
+- **Persistence & API:** added `POST /sessions/:id/minimize` (serialized with replays via `replayLock`) and `minimal_session_json` / `minimization_json` columns on `sessions`, plus a `kind: 'minimized'` run entry containing the trial log and final replay log.
