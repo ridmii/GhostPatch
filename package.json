@@ -16,7 +16,9 @@
     "build:extension": "node extension/build.mjs",
     "server": "tsx server/src/index.ts",
     "test:extension": "tsx scripts/run-extension-tests.ts",
-    "e2e:extension": "tsx scripts/e2e-extension.ts"
+    "e2e:extension": "tsx scripts/e2e-extension.ts",
+    "demo-phase-4": "tsx scripts/demo-phase-4.ts",
+    "test:server": "tsx scripts/run-server-tests.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

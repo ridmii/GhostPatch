@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL,
   app_url TEXT NOT NULL,
   status TEXT NOT NULL,
-  session_json TEXT NOT NULL
+  session_json TEXT NOT NULL,
+  minimal_session_json TEXT,
+  minimization_json TEXT
 );
 CREATE TABLE IF NOT EXISTS snapshots (
   session_id TEXT NOT NULL REFERENCES sessions(id),
@@ -53,6 +55,12 @@ export class Store {
     this.db = new Database(file);
     this.db.pragma("foreign_keys = ON");
     this.db.exec(SCHEMA);
+    // Lightweight migration for existing SQLite files created before Phase 4.
+    const cols = new Set(
+      (this.db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[]).map((c) => c.name),
+    );
+    if (!cols.has("minimal_session_json")) this.db.exec("ALTER TABLE sessions ADD COLUMN minimal_session_json TEXT");
+    if (!cols.has("minimization_json")) this.db.exec("ALTER TABLE sessions ADD COLUMN minimization_json TEXT");
   }
 
   saveSession(session: Session, snapshots: string[]): void {
@@ -137,6 +145,27 @@ export class Store {
       errorMessage: (r.error_message as string | null) ?? undefined,
       createdAt: r.created_at as string,
     }));
+  }
+
+  updateSessionStatus(id: string, status: string): void {
+    this.db.prepare("UPDATE sessions SET status = ? WHERE id = ?").run(status, id);
+  }
+
+  saveMinimization(id: string, minimalSession: Session, summary: Record<string, unknown>): void {
+    this.db
+      .prepare("UPDATE sessions SET status = 'minimized', minimal_session_json = ?, minimization_json = ? WHERE id = ?")
+      .run(JSON.stringify(minimalSession), JSON.stringify(summary), id);
+  }
+
+  getMinimization(id: string): { minimalSession: Session; summary: Record<string, unknown> } | undefined {
+    const row = this.db
+      .prepare("SELECT minimal_session_json, minimization_json FROM sessions WHERE id = ?")
+      .get(id) as { minimal_session_json: string | null; minimization_json: string | null } | undefined;
+    if (!row?.minimal_session_json || !row.minimization_json) return undefined;
+    return {
+      minimalSession: JSON.parse(row.minimal_session_json) as Session,
+      summary: JSON.parse(row.minimization_json) as Record<string, unknown>,
+    };
   }
 
   close(): void {

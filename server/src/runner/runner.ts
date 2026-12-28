@@ -5,7 +5,7 @@ import { evaluateSignature, type Detection } from "./detector.js";
 export const REPLAY_TIMEOUT_MS = 15_000;
 /** Per-step budget. Short on purpose: minimization trials often reference elements that no longer exist. */
 export const STEP_TIMEOUT_MS = 2_000;
-/** After the last step, how long to wait for the signature (async console error / redirect) to show up. */
+/** Public default: after the last step, how long to wait for an async failure signature to appear. */
 export const SIGNAL_WAIT_MS = 3_000;
 const SETTLE_CAP_MS = 3_000;
 
@@ -16,24 +16,34 @@ export interface RunOptions {
   browser?: Browser;
   replayTimeoutMs?: number;
   stepTimeoutMs?: number;
+  /** Post-last-step wait for async failure signals. Public default is 3000ms; minimizer passes 1500ms. */
+  signalWaitMs?: number;
 }
 
 export class AppUnreachableError extends Error {
   constructor(baseUrl: string, cause: string) {
     super(
       `Demo app is not reachable at ${baseUrl} (POST /__reset failed: ${cause}). ` +
-        `Start it first with "npm run demo-app", or pass a different baseUrl.`,
+      `Start it first with "npm run demo-app", or pass a different baseUrl.`,
     );
     this.name = "AppUnreachableError";
   }
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const now = () => new Date().toISOString();
 
 function resolveUrl(baseUrl: string, url: string): string {
   const u = new URL(url, baseUrl);
   return `${baseUrl}${u.pathname}${u.search}`;
+}
+
+function safePathname(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return "";
+  }
 }
 
 function describeStep(step: Step): { action: string; target?: string } {
@@ -76,6 +86,7 @@ export async function runSession(session: Session, opts: RunOptions = {}): Promi
   const baseUrl = (opts.baseUrl ?? session.appUrl).replace(/\/+$/, "");
   const replayTimeout = opts.replayTimeoutMs ?? REPLAY_TIMEOUT_MS;
   const stepTimeout = opts.stepTimeoutMs ?? STEP_TIMEOUT_MS;
+  const signalWait = opts.signalWaitMs ?? SIGNAL_WAIT_MS;
   const started = Date.now();
   const deadline = started + replayTimeout;
   const log: ReplayLogEntry[] = [];
@@ -92,7 +103,7 @@ export async function runSession(session: Session, opts: RunOptions = {}): Promi
   }
   log.push({ kind: "reset", action: "POST /__reset", target: baseUrl, ok: true, startedAt: resetStart, endedAt: now() });
 
-  // 2. Fresh browser context.
+  // 2. Fresh browser context (optionally reusing a caller-owned Browser).
   const ownBrowser = !opts.browser;
   const browser = opts.browser ?? (await chromium.launch());
   const context = await browser.newContext();
@@ -108,29 +119,98 @@ export async function runSession(session: Session, opts: RunOptions = {}): Promi
   try {
     const page = await context.newPage();
     let inflight = 0;
-    page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
-    page.on("pageerror", (e) => consoleErrors.push(`${e.name}: ${e.message}`));
-    page.on("request", () => inflight++);
-    page.on("requestfinished", () => inflight--);
-    page.on("requestfailed", () => inflight--);
+    let matchedDetection: Detection | null = null;
+    let resolveMatched!: (d: Detection) => void;
+    const matchedPromise = new Promise<Detection>((r) => {
+      resolveMatched = r;
+    });
 
-    /** Wait until the page has been quiet (no requests in flight) for two consecutive polls. */
-    const settle = async () => {
+    const sig = session.failureSignature;
+    const needsDomCheck = sig.selectorPresent !== undefined || sig.selectorAbsent !== undefined;
+
+    const detect = async (): Promise<Detection> => {
+      if (matchedDetection) return matchedDetection;
+      const d = await evaluateSignature(sig, {
+        consoleErrors,
+        urlPath: safePathname(page.url()),
+        selectorCount: async (s) => {
+          try {
+            return await page.locator(s).count();
+          } catch {
+            return 0;
+          }
+        },
+      });
+      if (d.matched && !matchedDetection) {
+        matchedDetection = d;
+        resolveMatched(d);
+      }
+      return d;
+    };
+
+    const triggerCheck = () => {
+      if (!matchedDetection) void detect().catch(() => undefined);
+    };
+
+    // Event-based failure detection: evaluate immediately on console errors and main-frame navigations.
+    page.on("console", (m) => {
+      if (m.type() === "error") {
+        consoleErrors.push(m.text());
+        triggerCheck();
+      }
+    });
+    page.on("pageerror", (e) => {
+      consoleErrors.push(`${e.name}: ${e.message}`);
+      triggerCheck();
+    });
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) triggerCheck();
+    });
+    page.on("request", () => inflight++);
+    page.on("requestfinished", () => {
+      inflight = Math.max(0, inflight - 1);
+    });
+    page.on("requestfailed", () => {
+      inflight = Math.max(0, inflight - 1);
+    });
+
+    /** Wait briefly for in-flight requests triggered by a step, returning early if the failure signature already fired. */
+    const settle = async (stepType: Step["type"]) => {
+      if (matchedDetection || stepType === "navigate" || stepType === "type") return;
       const until = Math.min(deadline, Date.now() + SETTLE_CAP_MS);
-      await sleep(60);
+      await Promise.race([matchedPromise, sleep(30)]);
       let quiet = 0;
-      while (Date.now() < until && quiet < 2) {
+      while (!matchedDetection && Date.now() < until && quiet < 2) {
         quiet = inflight > 0 ? 0 : quiet + 1;
-        await sleep(40);
+        if (quiet < 2) await Promise.race([matchedPromise, sleep(25)]);
       }
     };
 
-    const detect = (): Promise<Detection> =>
-      evaluateSignature(session.failureSignature, {
-        consoleErrors,
-        urlPath: new URL(page.url()).pathname,
-        selectorCount: (s) => page.locator(s).count(),
-      });
+    const waitForSignal = async (ms: number): Promise<Detection> => {
+      if (matchedDetection) return matchedDetection;
+      const waitEnd = Math.min(deadline, Date.now() + ms);
+      if (!needsDomCheck) {
+        const remaining = waitEnd - Date.now();
+        if (remaining > 0) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            matchedPromise,
+            new Promise<void>((r) => {
+              timer = setTimeout(r, remaining);
+            }),
+          ]);
+          if (timer) clearTimeout(timer);
+        }
+        return matchedDetection ?? (await detect());
+      }
+      // If the signature includes DOM selectors, also poll while listening for events.
+      while (!matchedDetection && Date.now() < waitEnd) {
+        const d = await detect();
+        if (d.matched) return d;
+        await Promise.race([matchedPromise, sleep(100)]);
+      }
+      return matchedDetection ?? (await detect());
+    };
 
     const lastIndex = session.steps.length - 1;
     for (let i = 0; i < session.steps.length; i++) {
@@ -146,7 +226,7 @@ export async function runSession(session: Session, opts: RunOptions = {}): Promi
       const startedAt = now();
       try {
         await execute(page, baseUrl, step, Math.min(stepTimeout, remaining));
-        await settle();
+        await settle(step.type);
       } catch (err) {
         const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
         result.status = "error";
@@ -157,15 +237,10 @@ export async function runSession(session: Session, opts: RunOptions = {}): Promi
       result.stepsExecuted = i + 1;
       log.push({ kind: "step", index: i, action, target, ok: true, startedAt, endedAt: now() });
 
-      // Signals such as a redirect can land just after the final step, so wait for them only there.
       const detectStart = now();
-      let detection = await detect();
+      let detection = matchedDetection ?? (await detect());
       if (!detection.matched && i === lastIndex) {
-        const signalDeadline = Math.min(deadline, Date.now() + SIGNAL_WAIT_MS);
-        while (!detection.matched && Date.now() < signalDeadline) {
-          await sleep(100);
-          detection = await detect();
-        }
+        detection = await waitForSignal(signalWait);
       }
       if (detection.matched) {
         result.failureDetected = true;
