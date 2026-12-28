@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import Fastify from "fastify";
 import { formatTrialLog, minimizeSession } from "./minimizer/minimizer.js";
 import { formatLog, runSession } from "./runner/runner.js";
 import { Store, type Run } from "./store.js";
+import { generateTest, generatedTestRelativePath } from "./testgen/generator.js";
 import { asSession, validateUpload } from "./validate.js";
 
 export function buildServer(store: Store) {
@@ -27,7 +30,13 @@ export function buildServer(store: Store) {
     const session = store.getSession(req.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const minimization = store.getMinimization(session.id);
-    return { session, runs: store.listRuns(session.id), ...(minimization ? { minimization } : {}) };
+    const generatedTest = store.getGeneratedTest(session.id);
+    return {
+      session,
+      runs: store.listRuns(session.id),
+      ...(minimization ? { minimization } : {}),
+      ...(generatedTest ? { generatedTest } : {}),
+    };
   });
 
   app.get<{ Params: { id: string; index: string } }>("/sessions/:id/snapshots/:index", async (req, reply) => {
@@ -131,6 +140,23 @@ export function buildServer(store: Store) {
         });
         return reply.code(502).send({ error: message });
       }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { repoRoot?: string } | undefined }>(
+    "/sessions/:id/generate-test",
+    async (req, reply) => {
+      const session = store.getSession(req.params.id);
+      if (!session) return reply.code(404).send({ error: "Session not found" });
+      const target = store.getMinimization(session.id)?.minimalSession ?? session;
+      const testCode = generateTest(target);
+      const relPath = generatedTestRelativePath(session.id);
+      const repoRoot = req.body?.repoRoot ?? process.cwd();
+      const absPath = path.resolve(repoRoot, relPath);
+      mkdirSync(path.dirname(absPath), { recursive: true });
+      writeFileSync(absPath, testCode, "utf8");
+      store.saveGeneratedTest(session.id, relPath, testCode);
+      return reply.code(200).send({ filePath: relPath, testCode });
     },
   );
 

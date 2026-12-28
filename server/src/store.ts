@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   status TEXT NOT NULL,
   session_json TEXT NOT NULL,
   minimal_session_json TEXT,
-  minimization_json TEXT
+  minimization_json TEXT,
+  generated_test_path TEXT,
+  generated_test_code TEXT
 );
 CREATE TABLE IF NOT EXISTS snapshots (
   session_id TEXT NOT NULL REFERENCES sessions(id),
@@ -61,6 +63,8 @@ export class Store {
     );
     if (!cols.has("minimal_session_json")) this.db.exec("ALTER TABLE sessions ADD COLUMN minimal_session_json TEXT");
     if (!cols.has("minimization_json")) this.db.exec("ALTER TABLE sessions ADD COLUMN minimization_json TEXT");
+    if (!cols.has("generated_test_path")) this.db.exec("ALTER TABLE sessions ADD COLUMN generated_test_path TEXT");
+    if (!cols.has("generated_test_code")) this.db.exec("ALTER TABLE sessions ADD COLUMN generated_test_code TEXT");
   }
 
   saveSession(session: Session, snapshots: string[]): void {
@@ -166,6 +170,20 @@ export class Store {
       minimalSession: JSON.parse(row.minimal_session_json) as Session,
       summary: JSON.parse(row.minimization_json) as Record<string, unknown>,
     };
+  }
+
+  saveGeneratedTest(id: string, filePath: string, testCode: string): void {
+    this.db
+      .prepare("UPDATE sessions SET status = 'test-generated', generated_test_path = ?, generated_test_code = ? WHERE id = ?")
+      .run(filePath, testCode, id);
+  }
+
+  getGeneratedTest(id: string): { filePath: string; testCode: string } | undefined {
+    const row = this.db
+      .prepare("SELECT generated_test_path, generated_test_code FROM sessions WHERE id = ?")
+      .get(id) as { generated_test_path: string | null; generated_test_code: string | null } | undefined;
+    if (!row?.generated_test_path || !row.generated_test_code) return undefined;
+    return { filePath: row.generated_test_path, testCode: row.generated_test_code };
   }
 
   close(): void {
