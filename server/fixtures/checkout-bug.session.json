@@ -14,7 +14,7 @@
   ],
   "failureMarkerStep": 7,
   "failureSignature": {
-    "consoleErrorMatches": ["reading 'total'"],
+    "consoleErrorMatches": ["TypeError: Cannot read properties of undefined (reading 'total')"],
     "urlEquals": "/error"
   },
   "consoleErrors": ["TypeError: Cannot read properties of undefined (reading 'total')"],

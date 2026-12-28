@@ -1,0 +1,11 @@
+{
+  "name": "@ghostpatch/extension",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/chrome": "^0.0.300",
+    "@types/jsdom": "^21.1.7",
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.0.0"
+  }
+}
