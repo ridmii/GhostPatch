@@ -5,3 +5,4 @@ demo-app-sandbox-*/
 test-results/
 playwright-report/
 .env
+demo-app/tests/ghostpatch-*.spec.ts
