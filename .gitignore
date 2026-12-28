@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.sqlite
+demo-app-sandbox-*/
+test-results/
+playwright-report/
+.env

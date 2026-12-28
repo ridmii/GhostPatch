@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ghost Shop</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    section { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+    li { margin: .4rem 0; }
+    .hidden { display: none; }
+    .error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Ghost Shop</h1>
+
+  <section id="login-view" data-testid="login-view">
+    <h2>Login</h2>
+    <p>Use <code>demo</code> / <code>demo</code>.</p>
+    <input id="username" name="username" data-testid="username" placeholder="username">
+    <input id="password" name="password" data-testid="password" type="password" placeholder="password">
+    <button id="login-button" data-testid="login-submit">Log in</button>
+    <p class="error" data-testid="login-error"></p>
+  </section>
+
+  <div id="shop-view" class="hidden" data-testid="shop-view">
+    <section>
+      <h2>Items</h2>
+      <ul id="items" data-testid="items"></ul>
+    </section>
+    <section>
+      <h2>Cart (<span data-testid="cart-count">0</span>)</h2>
+      <ul id="cart" data-testid="cart"></ul>
+      <button id="checkout-button" data-testid="checkout">Checkout</button>
+    </section>
+    <section id="confirmation" class="hidden" data-testid="order-confirmation"></section>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
