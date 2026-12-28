@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import type { LlmCache, PatchRecord } from "./patcher/patcher.js";
 import type { Session } from "./types.js";
 
 export type RunKind = "replay" | "minimized" | "test" | "patch-verify";
@@ -47,6 +48,23 @@ CREATE TABLE IF NOT EXISTS runs (
   failure_reason TEXT,
   error_message TEXT,
   created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS patches (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  diff TEXT NOT NULL,
+  cached INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  verification_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS llm_cache (
+  session_id TEXT NOT NULL,
+  prompt_hash TEXT NOT NULL,
+  diff TEXT NOT NULL,
+  model TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, prompt_hash)
 );
 `;
 
@@ -184,6 +202,60 @@ export class Store {
       .get(id) as { generated_test_path: string | null; generated_test_code: string | null } | undefined;
     if (!row?.generated_test_path || !row.generated_test_code) return undefined;
     return { filePath: row.generated_test_path, testCode: row.generated_test_code };
+  }
+
+  savePatch(patch: PatchRecord): void {
+    const status = patch.verification.status === "passed" ? "patch-verified" : "patch-failed";
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO patches (id, session_id, diff, cached, model, verification_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          patch.id,
+          patch.sessionId,
+          patch.diff,
+          patch.cached ? 1 : 0,
+          patch.model,
+          JSON.stringify(patch.verification),
+          patch.createdAt,
+        );
+      this.db.prepare("UPDATE sessions SET status = ? WHERE id = ?").run(status, patch.sessionId);
+    })();
+  }
+
+  getLatestPatch(sessionId: string): PatchRecord | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM patches WHERE session_id = ? ORDER BY created_at DESC LIMIT 1")
+      .get(sessionId) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    return {
+      id: row.id as string,
+      sessionId: row.session_id as string,
+      diff: row.diff as string,
+      cached: row.cached === 1,
+      model: row.model as string,
+      verification: JSON.parse(row.verification_json as string) as PatchRecord["verification"],
+      createdAt: row.created_at as string,
+    };
+  }
+
+  llmCache(): LlmCache {
+    return {
+      get: (sessionId, promptHash) => {
+        const row = this.db
+          .prepare("SELECT diff, model FROM llm_cache WHERE session_id = ? AND prompt_hash = ?")
+          .get(sessionId, promptHash) as { diff: string; model: string } | undefined;
+        return row;
+      },
+      set: (sessionId, promptHash, diff, model) => {
+        this.db
+          .prepare(
+            "INSERT OR REPLACE INTO llm_cache (session_id, prompt_hash, diff, model, created_at) VALUES (?, ?, ?, ?, ?)",
+          )
+          .run(sessionId, promptHash, diff, model, new Date().toISOString());
+      },
+    };
   }
 
   close(): void {
