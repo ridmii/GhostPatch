@@ -5,7 +5,8 @@
   "workspaces": [
     "demo-app",
     "server",
-    "extension"
+    "extension",
+    "web"
   ],
   "scripts": {
     "demo-app": "npm run start -w demo-app",
@@ -20,7 +21,9 @@
     "demo-phase-4": "tsx scripts/demo-phase-4.ts",
     "test:server": "tsx scripts/run-server-tests.ts",
     "demo-phase-5": "tsx scripts/demo-phase-5.ts",
-    "demo-phase-6": "tsx scripts/demo-phase-6.ts"
+    "demo-phase-6": "tsx scripts/demo-phase-6.ts",
+    "build:web": "npm run build -w web",
+    "demo-phase-7": "tsx scripts/demo-phase-7.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
