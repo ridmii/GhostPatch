@@ -1,0 +1,145 @@
+import Database from "better-sqlite3";
+import type { Session } from "./types.js";
+
+export type RunKind = "replay" | "minimized" | "test" | "patch-verify";
+
+export interface Run {
+  id: string;
+  sessionId: string;
+  kind: RunKind;
+  status: "pass" | "fail" | "error";
+  stepsExecuted: number;
+  failureDetected: boolean;
+  durationMs: number;
+  log: string[];
+  failureReason?: string;
+  errorMessage?: string;
+  createdAt: string;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  app_url TEXT NOT NULL,
+  status TEXT NOT NULL,
+  session_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS snapshots (
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  step_index INTEGER NOT NULL,
+  html TEXT NOT NULL,
+  PRIMARY KEY (session_id, step_index)
+);
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  steps_executed INTEGER NOT NULL,
+  failure_detected INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  log_json TEXT NOT NULL,
+  failure_reason TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL
+);
+`;
+
+export class Store {
+  private db: Database.Database;
+
+  constructor(file = ":memory:") {
+    this.db = new Database(file);
+    this.db.pragma("foreign_keys = ON");
+    this.db.exec(SCHEMA);
+  }
+
+  saveSession(session: Session, snapshots: string[]): void {
+    const insertSession = this.db.prepare(
+      "INSERT INTO sessions (id, created_at, app_url, status, session_json) VALUES (?, ?, ?, 'recorded', ?)",
+    );
+    const insertSnapshot = this.db.prepare("INSERT INTO snapshots (session_id, step_index, html) VALUES (?, ?, ?)");
+    this.db.transaction(() => {
+      insertSession.run(session.id, session.createdAt, session.appUrl, JSON.stringify(session));
+      snapshots.forEach((html, i) => insertSnapshot.run(session.id, i, html));
+    })();
+  }
+
+  getSession(id: string): (Session & { status: string }) | undefined {
+    const row = this.db.prepare("SELECT status, session_json FROM sessions WHERE id = ?").get(id) as
+      | { status: string; session_json: string }
+      | undefined;
+    return row && { ...(JSON.parse(row.session_json) as Session), status: row.status };
+  }
+
+  listSessions(): { id: string; createdAt: string; appUrl: string; status: string; steps: number }[] {
+    const rows = this.db.prepare("SELECT id, created_at, app_url, status, session_json FROM sessions ORDER BY created_at DESC").all() as {
+      id: string;
+      created_at: string;
+      app_url: string;
+      status: string;
+      session_json: string;
+    }[];
+    return rows.map((r) => ({
+      id: r.id,
+      createdAt: r.created_at,
+      appUrl: r.app_url,
+      status: r.status,
+      steps: (JSON.parse(r.session_json) as Session).steps.length,
+    }));
+  }
+
+  getSnapshot(sessionId: string, stepIndex: number): string | undefined {
+    const row = this.db.prepare("SELECT html FROM snapshots WHERE session_id = ? AND step_index = ?").get(sessionId, stepIndex) as
+      | { html: string }
+      | undefined;
+    return row?.html;
+  }
+
+  countSnapshots(sessionId: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM snapshots WHERE session_id = ?").get(sessionId) as { n: number }).n;
+  }
+
+  saveRun(run: Run): void {
+    this.db
+      .prepare(
+        `INSERT INTO runs (id, session_id, kind, status, steps_executed, failure_detected, duration_ms, log_json, failure_reason, error_message, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        run.id,
+        run.sessionId,
+        run.kind,
+        run.status,
+        run.stepsExecuted,
+        run.failureDetected ? 1 : 0,
+        run.durationMs,
+        JSON.stringify(run.log),
+        run.failureReason ?? null,
+        run.errorMessage ?? null,
+        run.createdAt,
+      );
+  }
+
+  listRuns(sessionId: string): Run[] {
+    const rows = this.db.prepare("SELECT * FROM runs WHERE session_id = ? ORDER BY created_at").all(sessionId) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: r.id as string,
+      sessionId: r.session_id as string,
+      kind: r.kind as RunKind,
+      status: r.status as Run["status"],
+      stepsExecuted: r.steps_executed as number,
+      failureDetected: r.failure_detected === 1,
+      durationMs: r.duration_ms as number,
+      log: JSON.parse(r.log_json as string) as string[],
+      failureReason: (r.failure_reason as string | null) ?? undefined,
+      errorMessage: (r.error_message as string | null) ?? undefined,
+      createdAt: r.created_at as string,
+    }));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

@@ -4,13 +4,19 @@
   "type": "module",
   "workspaces": [
     "demo-app",
-    "server"
+    "server",
+    "extension"
   ],
   "scripts": {
     "demo-app": "npm run start -w demo-app",
     "test:demo-app": "npm run test -w demo-app",
     "demo-phase-1": "tsx scripts/demo-phase-1.ts",
-    "demo-phase-2": "tsx scripts/demo-phase-2.ts"
+    "demo-phase-2": "tsx scripts/demo-phase-2.ts",
+    "demo-phase-3": "tsx scripts/demo-phase-3.ts",
+    "build:extension": "node extension/build.mjs",
+    "server": "tsx server/src/index.ts",
+    "test:extension": "tsx scripts/run-extension-tests.ts",
+    "e2e:extension": "tsx scripts/e2e-extension.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
