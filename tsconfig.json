@@ -7,7 +7,15 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["scripts", "demo-app/src", "demo-app/tests", "demo-app/playwright.config.ts"]
+  "include": [
+    "scripts",
+    "demo-app/src",
+    "demo-app/tests",
+    "demo-app/playwright.config.ts",
+    "server/src"
+  ]
 }

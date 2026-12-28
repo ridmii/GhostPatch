@@ -1,0 +1,22 @@
+{
+  "id": "fixture-checkout-bug",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "appUrl": "http://localhost:3100",
+  "steps": [
+    { "id": "s0", "type": "navigate", "url": "/" },
+    { "id": "s1", "type": "type", "selector": "[data-testid=\"username\"]", "text": "demo" },
+    { "id": "s2", "type": "type", "selector": "[data-testid=\"password\"]", "text": "demo" },
+    { "id": "s3", "type": "click", "selector": "[data-testid=\"login-submit\"]" },
+    { "id": "s4", "type": "click", "selector": "[data-testid=\"add-mug\"]" },
+    { "id": "s5", "type": "click", "selector": "[data-testid=\"add-shirt\"]" },
+    { "id": "s6", "type": "click", "selector": "[data-testid=\"add-sticker\"]" },
+    { "id": "s7", "type": "click", "selector": "[data-testid=\"checkout\"]" }
+  ],
+  "failureMarkerStep": 7,
+  "failureSignature": {
+    "consoleErrorMatches": ["reading 'total'"],
+    "urlEquals": "/error"
+  },
+  "consoleErrors": ["TypeError: Cannot read properties of undefined (reading 'total')"],
+  "networkFailures": []
+}
