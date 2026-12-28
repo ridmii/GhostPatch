@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Fastify from "fastify";
 import { formatTrialLog, minimizeSession } from "./minimizer/minimizer.js";
+import { runPatchWorkflow } from "./patcher/patcher.js";
 import { formatLog, runSession } from "./runner/runner.js";
 import { Store, type Run } from "./store.js";
 import { generateTest, generatedTestRelativePath } from "./testgen/generator.js";
@@ -31,11 +32,13 @@ export function buildServer(store: Store) {
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const minimization = store.getMinimization(session.id);
     const generatedTest = store.getGeneratedTest(session.id);
+    const patch = store.getLatestPatch(session.id);
     return {
       session,
       runs: store.listRuns(session.id),
       ...(minimization ? { minimization } : {}),
       ...(generatedTest ? { generatedTest } : {}),
+      ...(patch ? { patch } : {}),
     };
   });
 
@@ -159,6 +162,50 @@ export function buildServer(store: Store) {
       return reply.code(200).send({ filePath: relPath, testCode });
     },
   );
+
+  app.post<{
+    Params: { id: string };
+    Body: { sandboxPort?: number; bypassCache?: boolean; keepSandboxOnFailure?: boolean; repoRoot?: string } | undefined;
+  }>("/sessions/:id/patch", async (req, reply) => {
+    const session = store.getSession(req.params.id);
+    if (!session) return reply.code(404).send({ error: "Session not found" });
+    const target = store.getMinimization(session.id)?.minimalSession ?? session;
+    const generated = store.getGeneratedTest(session.id);
+
+    const job = replayLock.then(async () => {
+      const started = Date.now();
+      const patch = await runPatchWorkflow(target, {
+        repoRoot: req.body?.repoRoot ?? process.cwd(),
+        sandboxPort: req.body?.sandboxPort,
+        testCode: generated?.testCode,
+        cache: store.llmCache(),
+        bypassCache: req.body?.bypassCache,
+        keepSandboxOnFailure: req.body?.keepSandboxOnFailure,
+      });
+      const durationMs = Date.now() - started;
+      store.savePatch(patch);
+      store.saveRun({
+        id: randomUUID(),
+        sessionId: session.id,
+        kind: "patch-verify",
+        status: patch.verification.status === "passed" ? "pass" : patch.verification.status === "error" ? "error" : "fail",
+        stepsExecuted: target.steps.length,
+        failureDetected: patch.verification.beforePatchTestResult === "fail",
+        durationMs,
+        log: [
+          `patch=${patch.id} model=${patch.model} cached=${patch.cached}`,
+          `status=${patch.verification.status} before=${patch.verification.beforePatchTestResult} after=${patch.verification.afterPatchTestResult} other=${patch.verification.otherTestsResult}`,
+          ...(patch.verification.errorMessage ? [`error: ${patch.verification.errorMessage}`] : []),
+        ],
+        errorMessage: patch.verification.errorMessage,
+        createdAt: new Date().toISOString(),
+      });
+      return patch;
+    });
+    replayLock = job.catch(() => undefined);
+    const patch = await job;
+    return reply.code(patch.verification.status === "error" ? 502 : 200).send(patch);
+  });
 
   return app;
 }

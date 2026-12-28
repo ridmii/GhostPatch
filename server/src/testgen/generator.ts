@@ -92,9 +92,10 @@ function stepCode(step: Step): string {
 function buildAssertionLines(sig: FailureSignature): string[] {
   const lines: string[] = [];
   if (sig.consoleErrorMatches && sig.consoleErrorMatches.length > 0) {
+    lines.push("const allErrors = [...consoleErrors, ...pageErrors];");
     if (sig.consoleErrorMatches.length === 1) {
       lines.push(
-        `const matchedError = consoleErrors.find((e) =>`,
+        `const matchedError = allErrors.find((e) =>`,
         `  e.includes(${jsStr(sig.consoleErrorMatches[0])})`,
         `);`,
       );
@@ -102,10 +103,10 @@ function buildAssertionLines(sig: FailureSignature): string[] {
       const patterns = sig.consoleErrorMatches.map((m) => jsStr(m)).join(", ");
       lines.push(
         `const errorPatterns = [${patterns}];`,
-        `const matchedError = consoleErrors.find((e) => errorPatterns.some((p) => e.includes(p)));`,
+        `const matchedError = allErrors.find((e) => errorPatterns.some((p) => e.includes(p)));`,
       );
     }
-    lines.push("expect(matchedError, `Unexpected console error: ${matchedError}`).toBeUndefined();");
+    lines.push("expect(matchedError, `Unexpected runtime error: ${matchedError}`).toBeUndefined();");
   }
 
   if (sig.urlEquals !== undefined) {
@@ -143,12 +144,13 @@ export function generateTest(session: Session): string {
   if (needsConsole) {
     bodyLines.push(
       "const consoleErrors: string[] = [];",
+      "const pageErrors: string[] = [];",
       "",
       "page.on('console', (msg) => {",
       "  if (msg.type() === 'error') consoleErrors.push(msg.text());",
       "});",
       "page.on('pageerror', (err) => {",
-      "  consoleErrors.push(`${err.name}: ${err.message}`);",
+      "  pageErrors.push(`${err.name}: ${err.message}`);",
       "});",
       "",
     );

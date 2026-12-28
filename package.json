@@ -19,7 +19,8 @@
     "e2e:extension": "tsx scripts/e2e-extension.ts",
     "demo-phase-4": "tsx scripts/demo-phase-4.ts",
     "test:server": "tsx scripts/run-server-tests.ts",
-    "demo-phase-5": "tsx scripts/demo-phase-5.ts"
+    "demo-phase-5": "tsx scripts/demo-phase-5.ts",
+    "demo-phase-6": "tsx scripts/demo-phase-6.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

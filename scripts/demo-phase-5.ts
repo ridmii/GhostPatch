@@ -106,7 +106,9 @@ async function main() {
     await fetch(`${baseUrl}/__toggle-bug?set=on`);
     const buggyRun = await runPlaywrightSpec(filePath, baseUrl);
     console.log(`=== Case 3 (bug ON): exit=${buggyRun.status} ===\n${buggyRun.output.trim()}\n`);
-    const mentionsAssertion = buggyRun.output.includes("reading 'total'") && buggyRun.output.includes("Unexpected console error");
+    const mentionsAssertion =
+      buggyRun.output.includes("reading 'total'") &&
+      (buggyRun.output.includes("Unexpected runtime error") || buggyRun.output.includes("Unexpected console error"));
     const isInfraError = /Timeout \d+ms exceeded|Cannot find module|ECONNREFUSED/i.test(buggyRun.output);
     check(
       "Case 3: generated test FAILS on buggy app on the reading 'total' assertion",
