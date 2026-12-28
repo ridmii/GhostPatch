@@ -3,12 +3,14 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "demo-app"
+    "demo-app",
+    "server"
   ],
   "scripts": {
     "demo-app": "npm run start -w demo-app",
     "test:demo-app": "npm run test -w demo-app",
-    "demo-phase-1": "tsx scripts/demo-phase-1.ts"
+    "demo-phase-1": "tsx scripts/demo-phase-1.ts",
+    "demo-phase-2": "tsx scripts/demo-phase-2.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
