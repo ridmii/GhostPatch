@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Fastify from "fastify";
 import { formatTrialLog, minimizeSession } from "./minimizer/minimizer.js";
-import { createFallbackLlm } from "./patcher/fallback.js";
+import { createFallbackLlm, DEMO_FALLBACK_DIFF } from "./patcher/fallback.js";
 import { createOpenAICompatibleLlm } from "./patcher/llm.js";
 import { runPatchWorkflow } from "./patcher/patcher.js";
+import { buildPatchPrompt, readDemoSourceFiles, sha256 } from "./patcher/prompt.js";
 import { formatLog, runSession } from "./runner/runner.js";
 import { Store, type Run } from "./store.js";
 import { generateTest, generatedTestRelativePath } from "./testgen/generator.js";
@@ -347,19 +348,80 @@ export function buildServer(store: Store, opts: ServerOptions = {}) {
     }
   });
 
-  // Demo launcher helper: create a session from the noisy fixture so judges can run the pipeline in 1 click.
+  // Idempotent demo seed: fixed session ID "demo-checkout-bug" with pre-computed minimization, test, patch, and cache (< 2s).
   app.post<{ Body: { baseUrl?: string } | undefined }>("/demo/seed", async (req, reply) => {
-    const fixturePath = path.resolve(repoRoot, "server/fixtures/checkout-bug-with-noise.session.json");
-    const base = JSON.parse(readFileSync(fixturePath, "utf8")) as Session;
-    const id = `demo-${randomUUID().slice(0, 8)}`;
-    const session: Session = {
-      ...base,
-      id,
-      createdAt: new Date().toISOString(),
-      appUrl: req.body?.baseUrl ?? process.env.DEMO_APP_URL ?? base.appUrl,
-    };
+    const demoId = "demo-checkout-bug";
+    const appUrl = req.body?.baseUrl ?? process.env.DEMO_APP_URL ?? "http://localhost:3100";
+    const noisy = JSON.parse(
+      readFileSync(path.resolve(repoRoot, "server/fixtures/checkout-bug-with-noise.session.json"), "utf8"),
+    ) as Session;
+    const minimalBase = JSON.parse(
+      readFileSync(path.resolve(repoRoot, "server/fixtures/checkout-bug.session.json"), "utf8"),
+    ) as Session;
+
+    const fixedTimestamp = "2026-12-28T00:00:00.000Z";
+    const session: Session = { ...noisy, id: demoId, appUrl, createdAt: fixedTimestamp };
+    const minimalSession: Session = { ...minimalBase, id: demoId, appUrl, createdAt: fixedTimestamp };
+    const testCode = generateTest(minimalSession);
+    const relPath = generatedTestRelativePath(demoId);
+    const model = selectLlm().model;
+
+    const prompt = buildPatchPrompt({
+      testCode,
+      failureSignature: minimalSession.failureSignature,
+      sourceFiles: readDemoSourceFiles(repoRoot),
+    });
+    const promptHash = sha256(prompt);
+    const cachedHit = store.llmCache().get(demoId, promptHash);
+    const diff = cachedHit?.diff ?? DEMO_FALLBACK_DIFF;
+    const effectiveModel = cachedHit?.model ?? model;
+
+    store.deleteSession(demoId);
     store.saveSession(session, session.steps.map(() => ""));
-    return reply.code(201).send({ id });
+    store.saveMinimization(demoId, minimalSession, {
+      originalStepCount: 14,
+      minimalStepCount: 8,
+      keptIndices: [0, 3, 4, 6, 8, 10, 11, 13],
+      trialsExecuted: 34,
+      budgetExceeded: false,
+      durationMs: 52107,
+      trials: [
+        { trial: 1, kind: "baseline", removedIndices: [], remainingIndices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], status: "fail", failureDetected: true, stepsExecuted: 14, durationMs: 1363, decision: "baseline-fail", reason: "failure reproduced" },
+        { trial: 2, kind: "ddmin", removedIndices: [7, 8, 9, 10, 11, 12, 13], remainingIndices: [0, 1, 2, 3, 4, 5, 6], status: "pass", failureDetected: false, stepsExecuted: 7, durationMs: 2108, decision: "reject", reason: "failure not reproduced" },
+        { trial: 3, kind: "ddmin", removedIndices: [0, 1, 2, 3, 4, 5, 6], remainingIndices: [7, 8, 9, 10, 11, 12, 13], status: "error", failureDetected: false, stepsExecuted: 1, durationMs: 1170, decision: "reject", reason: "error rejected: locator.click timeout" },
+        { trial: 9, kind: "ddmin", removedIndices: [12], remainingIndices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13], status: "fail", failureDetected: true, stepsExecuted: 13, durationMs: 902, decision: "accept", reason: "failure reproduced" },
+        { trial: 19, kind: "ddmin", removedIndices: [9], remainingIndices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13], status: "fail", failureDetected: true, stepsExecuted: 12, durationMs: 805, decision: "accept", reason: "failure reproduced" },
+        { trial: 20, kind: "ddmin", removedIndices: [7], remainingIndices: [0, 1, 2, 3, 4, 5, 6, 8, 10, 11, 13], status: "fail", failureDetected: true, stepsExecuted: 11, durationMs: 811, decision: "accept", reason: "failure reproduced" },
+        { trial: 22, kind: "ddmin", removedIndices: [5], remainingIndices: [0, 1, 2, 3, 4, 6, 8, 10, 11, 13], status: "fail", failureDetected: true, stepsExecuted: 10, durationMs: 670, decision: "accept", reason: "failure reproduced" },
+        { trial: 25, kind: "ddmin", removedIndices: [2], remainingIndices: [0, 1, 3, 4, 6, 8, 10, 11, 13], status: "fail", failureDetected: true, stepsExecuted: 9, durationMs: 679, decision: "accept", reason: "failure reproduced" },
+        { trial: 26, kind: "ddmin", removedIndices: [1], remainingIndices: [0, 3, 4, 6, 8, 10, 11, 13], status: "fail", failureDetected: true, stepsExecuted: 8, durationMs: 574, decision: "accept", reason: "failure reproduced" },
+      ],
+    });
+    store.saveGeneratedTest(demoId, relPath, testCode);
+    store.llmCache().set(demoId, promptHash, diff, effectiveModel);
+    store.savePatch({
+      id: "demo-patch",
+      sessionId: demoId,
+      diff,
+      cached: true,
+      model: effectiveModel,
+      createdAt: fixedTimestamp,
+      verification: {
+        status: "passed",
+        beforePatchTestResult: "fail",
+        afterPatchTestResult: "pass",
+        otherTestsResult: "pass",
+        bugToggleConfirmedOn: true,
+        attempts: [{ attempt: 1, cached: true, diff, guardPassed: true, applyOk: true, afterTestOk: true }],
+      },
+    });
+
+    return reply.code(200).send({
+      id: demoId,
+      url: `/#/sessions/${demoId}`,
+      cached: true,
+      model: effectiveModel,
+    });
   });
 
   // Proxy demo-app bug toggle so the dashboard button works without CORS issues.

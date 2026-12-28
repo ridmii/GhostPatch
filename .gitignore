@@ -1,9 +1,13 @@
 node_modules/
 dist/
+web/dist/
+extension/dist/
+*.db
 *.sqlite
 demo-app-sandbox-*/
+sandboxes/
 test-results/
 playwright-report/
 .env
 demo-app/tests/ghostpatch-*.spec.ts
-sandboxes/
+.demo-pids.json
